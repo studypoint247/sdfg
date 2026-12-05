@@ -1,0 +1,512 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<script>
+(function () {
+  try {
+    var t = localStorage.getItem("csa-theme");
+    if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+  } catch (e) {}
+})();
+</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Course Schedules</title>
+<meta name="description" content="Loyola University Chicago College of Arts and Sciences -- browse each department&#x27;s interactive weekly time-grid schedules.">
+<style>
+  :root {
+    --bg: #ffffff;
+    --fg: #1a1a1a;
+    --muted: #6b7280;
+    --accent: #2563eb;
+    --border: #e5e7eb;
+    --panel: #f8f9fb;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0b0d12;
+      --fg: #e8eaed;
+      --muted: #9aa3af;
+      --accent: #7aa2ff;
+      --border: #232733;
+      --panel: #12151d;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0b0d12;
+    --fg: #e8eaed;
+    --muted: #9aa3af;
+    --accent: #7aa2ff;
+    --border: #232733;
+    --panel: #12151d;
+  }
+  * { box-sizing: border-box; }
+  html, body { min-height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2rem;
+  }
+  main {
+    max-width: 72rem;
+    width: 100%;
+    text-align: center;
+  }
+  .masthead {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+    margin-bottom: 0.5rem;
+  }
+  .masthead .logo {
+    height: clamp(2rem, 5vw, 3rem);
+    width: auto;
+    flex: none;
+  }
+  h1 {
+    font-size: clamp(2rem, 5vw, 3rem);
+    margin: 0;
+    letter-spacing: -0.02em;
+  }
+  p.tagline {
+    color: var(--muted);
+    font-size: 1.1rem;
+    margin: 0 0 1.5rem;
+  }
+  .disclaimer-note {
+    color: var(--muted);
+    font-size: 0.85rem;
+    margin: 0 0 1.5rem;
+  }
+  .disclaimer-note a { color: var(--accent); }
+  /* .dept-picker (the "Add department" select+chips control) is inert without JS -- guest-department
+     cards stay visible by default (see .card[data-dept] below) so a no-JS visitor still sees every
+     department's schedule, same as before this control existed. Only once the JS at the bottom of
+     this page confirms it can actually drive the control does it add body.js-ready and start hiding
+     unselected departments' cards -- without that gate, a JS error partway through page load could
+     strand a visitor with cards hidden and no working picker to bring them back. */
+  .dept-picker {
+    display: none;
+    flex-direction: column;
+    gap: 0.5rem;
+    margin: 0 auto 2rem;
+    padding: 0.85rem 1rem;
+    max-width: 34rem;
+    text-align: left;
+    border: 1px solid var(--border);
+    border-radius: 0.75rem;
+    background: var(--panel);
+  }
+  body.js-ready .dept-picker { display: flex; }
+  .dept-picker-caption { font-size: 0.8rem; color: var(--muted); }
+  .dept-input-row { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .dept-select {
+    font: inherit; font-size: 0.85rem; flex: 1 1 12rem; min-width: 9rem;
+    padding: 0.35rem 0.6rem; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--fg);
+  }
+  .dept-clear-btn {
+    font: inherit; font-size: 0.8rem; border-radius: 999px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--fg); cursor: pointer; padding: 0.35rem 0.9rem;
+  }
+  .dept-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+  .dept-chip {
+    display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.78rem;
+    padding: 0.2rem 0.4rem 0.2rem 0.6rem; border-radius: 999px; border: 1px solid var(--accent);
+    background: color-mix(in oklab, var(--accent) 16%, var(--bg)); color: var(--fg);
+  }
+  .dept-chip-remove {
+    border: none; background: none; color: var(--muted); cursor: pointer; font-size: 0.9rem;
+    line-height: 1; padding: 0 0.1rem;
+  }
+  .term-group {
+    margin-bottom: 2rem;
+    text-align: left;
+  }
+  .term-heading {
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    margin: 0 0 0.75rem;
+    text-align: center;
+  }
+  /* flex+wrap+center rather than a grid -- a grid's auto-fill tracks span the full container
+     width regardless of how many cards are actually visible, so hiding most of them via the
+     department picker left the few that remained pinned to the left with empty space beside
+     them. Flex items only take the row width they need, so a short row of visible cards centers
+     itself instead. */
+  .terms {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.75rem;
+  }
+  .card {
+    flex: 0 1 9rem;
+    min-width: 7rem;
+    border: 1px solid var(--border);
+    border-radius: 0.75rem;
+    padding: 0.9rem 1rem;
+    text-decoration: none;
+    color: inherit;
+    transition: border-color 0.15s ease, transform 0.15s ease;
+  }
+  .card:hover {
+    border-color: var(--accent);
+    transform: translateY(-2px);
+  }
+  /* Guest-department cards (data-dept) are hidden once JS confirms the picker can reveal them
+     again on demand -- see .dept-picker above. The pinned department's card has no data-dept, so
+     it's untouched by this rule and always shows, term after term, without needing to be picked. */
+  body.js-ready .card[data-dept]:not(.dept-visible) { display: none; }
+  .card .name {
+    font-weight: 600;
+    display: block;
+    margin-bottom: 0.25rem;
+  }
+  .card .link {
+    color: var(--accent);
+    font-size: 0.9rem;
+  }
+  .disclaimer {
+    max-width: 34rem;
+    margin: 0 auto 1.5rem;
+    padding-top: 1.25rem;
+    border-top: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 0.8rem;
+    line-height: 1.5;
+  }
+  .disclaimer a { color: var(--accent); }
+  footer {
+    color: var(--muted);
+    font-size: 0.85rem;
+  }
+  footer .copyright { margin: 0 0 0.4rem; }
+  footer .copyright a { color: var(--accent); }
+  footer a {
+    color: inherit;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  footer .gh-icon { fill: currentColor; flex: none; }
+  .theme-toggle {
+    position: fixed;
+    top: 1rem;
+    right: 1rem;
+    width: 2.25rem;
+    height: 2.25rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--bg);
+    color: var(--fg);
+    cursor: pointer;
+    padding: 0;
+    z-index: 10;
+  }
+  .theme-toggle:hover { border-color: var(--accent); }
+  .theme-toggle svg { width: 1.1rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 1.6; }
+  .theme-toggle .icon { display: none; }
+  .theme-toggle[data-mode="auto"] .icon-auto,
+  .theme-toggle[data-mode="light"] .icon-light,
+  .theme-toggle[data-mode="dark"] .icon-dark { display: block; }
+</style>
+</head>
+<body>
+<button type="button" class="theme-toggle" id="theme-toggle" data-mode="auto" aria-label="Toggle color theme">
+  <svg class="icon icon-auto" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3A9 9 0 0 0 12 21Z" fill="currentColor" stroke="none"/></svg>
+  <svg class="icon icon-light" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2.5M12 19.5V22M4.2 4.2l1.8 1.8M18 18l1.8 1.8M2 12h2.5M19.5 12H22M4.2 19.8l1.8-1.8M18 6l1.8-1.8"/></svg>
+  <svg class="icon icon-dark" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 1 0 10.5 10.5z"/></svg>
+</button>
+<script>
+(function () {
+  var STORAGE_KEY = "csa-theme";
+  var btn = document.getElementById("theme-toggle");
+  if (!btn) return;
+  var mql = window.matchMedia("(prefers-color-scheme: dark)");
+
+  function currentMode() {
+    var stored = null;
+    try { stored = localStorage.getItem(STORAGE_KEY); } catch (e) {}
+    return stored === "light" || stored === "dark" ? stored : "auto";
+  }
+
+  function apply(mode) {
+    if (mode === "auto") {
+      document.documentElement.removeAttribute("data-theme");
+    } else {
+      document.documentElement.setAttribute("data-theme", mode);
+    }
+    btn.dataset.mode = mode;
+    var effective = mode === "auto" ? (mql.matches ? "dark" : "light") : mode;
+    var next = mode === "auto" ? "light" : mode === "light" ? "dark" : "auto";
+    btn.setAttribute("aria-label", "Theme: " + mode + " (currently " + effective + ") — click for " + next);
+  }
+
+  btn.addEventListener("click", function () {
+    var next = { auto: "light", light: "dark", dark: "auto" }[currentMode()];
+    try {
+      if (next === "auto") localStorage.removeItem(STORAGE_KEY);
+      else localStorage.setItem(STORAGE_KEY, next);
+    } catch (e) {}
+    apply(next);
+  });
+
+  mql.addEventListener("change", function () {
+    if (currentMode() === "auto") apply("auto");
+  });
+
+  apply(currentMode());
+})();
+</script>
+<main>
+  <div class="masthead">
+    <img class="logo" src="assets/loyola-ramblers-logo.svg" alt="Loyola University Chicago Ramblers logo" width="181" height="145">
+    <h1>Course Schedules</h1>
+  </div>
+  <p class="tagline">Loyola University Chicago, College of Arts and Sciences &mdash; browse each department's interactive weekly time-grid schedules.</p>
+
+  <div class="term-group">
+    <p class="term-heading">Computer Science</p>
+    <div class="terms">
+      <a class="card" href="comp/index.html">
+  <span class="name">COMP</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+    </div>
+  </div>
+
+  <div class="term-group">
+    <p class="term-heading">College of Arts &amp; Sciences</p>
+    <div class="terms">
+      <a class="card" href="anth/index.html">
+  <span class="name">ANTH</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="arab/index.html">
+  <span class="name">ARAB</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="arts/index.html">
+  <span class="name">ARTS</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="asl/index.html">
+  <span class="name">ASL</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="biet/index.html">
+  <span class="name">BIET</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="bioi/index.html">
+  <span class="name">BIOI</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="biol/index.html">
+  <span class="name">BIOL</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="chem/index.html">
+  <span class="name">CHEM</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="chin/index.html">
+  <span class="name">CHIN</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="cjc/index.html">
+  <span class="name">CJC</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="classics/index.html">
+  <span class="name">CLST/GREK/LATN</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="clst/index.html">
+  <span class="name">CLST</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="danc/index.html">
+  <span class="name">DANC</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="dfpa/index.html">
+  <span class="name">DFPA</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="engl/index.html">
+  <span class="name">ENGL</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="engr/index.html">
+  <span class="name">ENGR</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="fnar/index.html">
+  <span class="name">FNAR</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="fren/index.html">
+  <span class="name">FREN</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="frsc/index.html">
+  <span class="name">FRSC</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="germ/index.html">
+  <span class="name">GERM</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="grek/index.html">
+  <span class="name">GREK</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="grms/index.html">
+  <span class="name">GRMS</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="hebr/index.html">
+  <span class="name">HEBR</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="hist/index.html">
+  <span class="name">HIST</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="honr/index.html">
+  <span class="name">HONR</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="inds/index.html">
+  <span class="name">INDS</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="inta/index.html">
+  <span class="name">INTA</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="ital/index.html">
+  <span class="name">ITAL</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="japn/index.html">
+  <span class="name">JAPN</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="latn/index.html">
+  <span class="name">LATN</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="math/index.html">
+  <span class="name">MATH</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="mathstat/index.html">
+  <span class="name">MATH/STAT</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="mdlg/index.html">
+  <span class="name">MDLG</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="musc/index.html">
+  <span class="name">MUSC</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="neur/index.html">
+  <span class="name">NEUR</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="phil/index.html">
+  <span class="name">PHIL</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="phys/index.html">
+  <span class="name">PHYS</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="plsc/index.html">
+  <span class="name">PLSC</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="pols/index.html">
+  <span class="name">POLS</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="post/index.html">
+  <span class="name">POST</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="psyc/index.html">
+  <span class="name">PSYC</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="russ/index.html">
+  <span class="name">RUSS</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="socl/index.html">
+  <span class="name">SOCL</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="span/index.html">
+  <span class="name">SPAN</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="stat/index.html">
+  <span class="name">STAT</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="theo/index.html">
+  <span class="name">THEO</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="thtr/index.html">
+  <span class="name">THTR</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+      <a class="card" href="wsgs/index.html">
+  <span class="name">WSGS</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+    </div>
+  </div>
+
+  <div class="term-group">
+    <p class="term-heading">Across Departments</p>
+    <div class="terms">
+      <a class="card" href="wi/index.html">
+  <span class="name">Writing Intensive</span>
+  <span class="link">View schedules &rarr;</span>
+</a>
+    </div>
+  </div>
+
+  <p class="disclaimer" id="disclaimer">These reports are based on a recent export of the LOCUS class verification report and are subject to change, especially as registration deadlines approach &mdash; we take great care to ensure accuracy, but last-minute changes can occur. Please confirm course information in LOCUS at <a href="https://locus.luc.edu" target="_blank" rel="noopener">locus.luc.edu</a>.</p>
+
+  <footer>
+    <p class="copyright">&copy; George K. Thiruvathukal, PhD &mdash; <a href="https://keylinks.gkt.sh" target="_blank" rel="noopener">keylinks.gkt.sh</a></p>
+    <a href="https://github.com/gkthiruvathukal/course-schedule-auditing" target="_blank" rel="noopener">
+      <svg class="gh-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+        <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/>
+      </svg>
+      <span>github.com/gkthiruvathukal/course-schedule-auditing</span>
+    </a>
+  </footer>
+</main>
+</body>
+</html>
